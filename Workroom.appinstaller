@@ -1,0 +1,4 @@
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Uri="https://github.com/Yeongphoto/workroom-desktop-releases/releases/latest/download/Workroom.appinstaller" Version="0.1.0.0">
+ <MainPackage Name="INVIDE.WorkroomDesktop" Publisher="CN=INVIDE WORKROOM Desktop" Version="0.1.0.0" ProcessorArchitecture="neutral" Uri="https://github.com/Yeongphoto/workroom-desktop-releases/releases/download/desktop-v0.1.0/Workroom.msix"/>
+ <UpdateSettings><OnLaunch HoursBetweenUpdateChecks="0"/><AutomaticBackgroundTask/></UpdateSettings>
+</AppInstaller>

@@ -1,0 +1,49 @@
+name: Publish signed desktop assets
+on:
+  push:
+    tags: ['desktop-v*']
+permissions:
+  contents: write
+concurrency:
+  group: publish-desktop-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify package and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^desktop-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Invalid release tag' }
+          $version = [version]($tag.Substring(9)+'.0')
+          [xml]$feed = Get-Content -Raw Workroom.appinstaller
+          $package = $feed.AppInstaller.MainPackage
+          if ($feed.AppInstaller.Version -ne "$version" -or $package.Version -ne "$version" -or $package.Name -ne 'INVIDE.WorkroomDesktop') { throw 'Package identity mismatch' }
+          $signer = (Get-AuthenticodeSignature -LiteralPath Workroom.msix).SignerCertificate
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path Workroom-Publisher.cer).Path)
+          if (!$signer -or $signer.Thumbprint -ne $cert.Thumbprint -or $package.Publisher -ne $cert.Subject) { throw 'Package signer mismatch' }
+          $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.prerelease] | @tsv'
+          if ($LASTEXITCODE) { throw 'Cannot check existing releases' }
+          $draft = $false
+          foreach ($row in $releases) {
+            $t,$isDraft,$prerelease = $row -split "`t"
+            if ($t -eq $tag) {
+              if ($isDraft -eq 'false') { Write-Output 'Already published'; exit 0 }
+              $draft = $true
+            }
+            if ($isDraft -eq 'false' -and $prerelease -eq 'false' -and $t -match '^desktop-v\d+\.\d+\.\d+$' -and [version]($t.Substring(9)+'.0') -ge $version) { throw 'Refusing to move latest backwards' }
+          }
+          if (!$draft) {
+            gh release create $tag --verify-tag --draft --title "WORKROOM Desktop $version" --notes 'Install using Workroom.appinstaller to receive signed Windows updates.'
+            if ($LASTEXITCODE) { throw 'Draft creation failed' }
+          }
+          gh release upload $tag Workroom.msix Workroom.appinstaller Workroom-Publisher.cer --clobber
+          if ($LASTEXITCODE) { throw 'Asset upload failed' }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE) { throw 'Release publication failed' }

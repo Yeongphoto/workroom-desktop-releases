@@ -1,5 +1,11 @@
 name: Publish signed desktop assets
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing signed package tag
+        required: true
+        type: string
   push:
     tags: ['desktop-v*']
 permissions:
@@ -10,17 +16,20 @@ concurrency:
 jobs:
   publish:
     runs-on: windows-2022
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - name: Verify package and publish
         shell: pwsh
         env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
           PUBLISHER_SHA256: ${{ vars.WORKROOM_PUBLISHER_SHA256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           if ($tag -cnotmatch '^desktop-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Invalid release tag' }
           $version = [version]($tag.Substring(9)+'.0')
           [xml]$feed = Get-Content -Raw Workroom.appinstaller
@@ -31,7 +40,8 @@ jobs:
           if (!$signer -or $signer.Thumbprint -ne $cert.Thumbprint -or $package.Publisher -ne $cert.Subject) { throw 'Package signer mismatch' }
           if ((Get-FileHash Workroom-Publisher.cer -Algorithm SHA256).Hash -ne $env:PUBLISHER_SHA256) { throw 'Unexpected publisher certificate' }
           # Verify Windows package integrity on the disposable hosted runner using the pinned publisher.
-          Import-Certificate -FilePath Workroom-Publisher.cer -CertStoreLocation Cert:/CurrentUser/Root | Out-Null
+          certutil.exe -f -addstore Root Workroom-Publisher.cer
+          if ($LASTEXITCODE) { throw 'Cannot configure the pinned publisher on the temporary runner' }
           if ((Get-AuthenticodeSignature -LiteralPath Workroom.msix).Status -ne 'Valid') { throw 'Invalid Windows package signature' }
           $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.prerelease] | @tsv'
           if ($LASTEXITCODE) { throw 'Cannot check existing releases' }
